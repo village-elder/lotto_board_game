@@ -56,6 +56,8 @@
   --empty-pattern-alpha: 0.13;
   --badge-display: flex;
   --badge-radius: 2px;
+  --card-zoom: 1;  /* ставить app.js: картка зменшується, якщо не влазить у колонку */
+  --print-zoom: 1; /* ставить app.js: набір із 6 карток вміщується на одну сторінку A4 */
 }
 
 /* Overpass (типовий шрифт чисел) — локальні файли (vendor/fonts),
@@ -209,7 +211,6 @@ a:hover { color: var(--color-accent-600); }
   font-size: 12px; color: var(--color-neutral-600);
   font-feature-settings: "tnum" 1; min-width: 44px; text-align: right;
 }
-.field-stack { display: grid; gap: var(--space-2); grid-template-columns: 1fr; }
 
 input[type="range"] {
   -webkit-appearance: none; appearance: none;
@@ -240,19 +241,6 @@ input[type="range"]:hover::-moz-range-thumb { background: var(--color-accent-100
   border: 0; padding: 0; background: transparent; cursor: pointer;
 }
 
-.seg { display: inline-flex; border: 1px solid var(--color-divider); border-radius: var(--radius-md); overflow: hidden; }
-.seg label {
-  font-size: 12.5px; padding: 5px 11px; cursor: pointer;
-  border-left: 1px solid var(--color-divider);
-  color: var(--color-neutral-600);
-  transition: background-color .12s ease;
-}
-.seg label:first-of-type { border-left: 0; }
-.seg input { position: absolute; opacity: 0; pointer-events: none; }
-.seg label:hover { background: color-mix(in srgb, var(--color-accent) 8%, transparent); }
-.seg input:checked + span { }
-.seg label:has(input:checked) { background: color-mix(in srgb, var(--color-accent) 14%, transparent); color: var(--color-accent-700); }
-.seg label:has(input:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: -2px; }
 
 .badge-pos-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; grid-column: 1 / -1; }
 .badge-pos-grid label {
@@ -317,6 +305,9 @@ input[type="range"]:hover::-moz-range-thumb { background: var(--color-accent-100
   border: var(--border-width) solid var(--card-border);
   border-radius: var(--border-radius);
   padding: var(--card-padding);
+}
+@media screen {
+  .sheet .card { zoom: var(--card-zoom); }
 }
 /* Місце під бейдж резервується з того боку, де він розташований, —
    бейдж лишається повністю в межах рамки й не накладається на неї. */
@@ -410,8 +401,10 @@ html[data-badge-position="bottom-right"] .card-badge { bottom: var(--card-paddin
   .settings-body { grid-template-columns: 1fr; }
   .preview-box { position: static; max-width: 420px; }
 }
-@media (max-width: 720px) {
-  :root { --cards-per-row: 1 !important; --row-height: 34px; --number-font-size: 21px; }
+/* Лише screen: друкована область A4 (190 мм ≈ 718 px) теж «вужча за 720px».
+   Розмір картки тут не чіпаємо — його вписує --card-zoom. */
+@media screen and (max-width: 720px) {
+  :root { --cards-per-row: 1 !important; }
   .masthead { position: static; flex-direction: column; align-items: flex-start; }
   .actions { width: 100%; }
   .actions .btn { flex: 1; }
@@ -436,9 +429,10 @@ html[data-badge-position="bottom-right"] .card-badge { bottom: var(--card-paddin
      Chrome, і в Safari) — inline-block у звичайному блоковому потоці
      це найстаріша й найнадійніша техніка пагінації в друці. Відступ
      між картками — через margin, бо gap для inline-block не працює.
-     Розмір самої картки лишається таким, як налаштовано. */
-  .cards { display: block; font-size: 0; }
-  .card { display: inline-block; vertical-align: top; margin: 0 8mm 8mm 0; break-inside: avoid; page-break-inside: avoid; box-shadow: none; }
+     Пропорції картки — як налаштовано; --print-zoom (app.js) лише
+     зменшує її, щоб задана кількість у рядку і весь набір влазили на A4. */
+  .cards { display: block; font-size: 0; max-width: var(--print-row-w, none); }
+  .card { display: inline-block; vertical-align: top; margin: 0 8mm 8mm 0; break-inside: avoid; page-break-inside: avoid; box-shadow: none; zoom: var(--print-zoom); }
   .cell { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
   .card, .card-grid, .card-badge { print-color-adjust: exact; -webkit-print-color-adjust: exact; }
 }

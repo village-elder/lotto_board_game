@@ -97,7 +97,8 @@ function renderSheet(sets) {
     sec.className = 'set';
     const head = document.createElement('div');
     head.className = 'set-head';
-    head.innerHTML = `<h2>Набір ${ROMAN[si]}</h2><span>картки ${String(si * 6 + 1).padStart(2, '0')}–${String(si * 6 + 6).padStart(2, '0')}</span>`;
+    const first = si * CARDS_PER_SET + 1;
+    head.innerHTML = `<h2>Набір ${ROMAN[si]}</h2><span>картки ${String(first).padStart(2, '0')}–${String(first + CARDS_PER_SET - 1).padStart(2, '0')}</span>`;
     sec.appendChild(head);
     const grid = document.createElement('div');
     grid.className = 'cards';
@@ -158,13 +159,16 @@ const DEFAULTS = {
   gridOn: true,
   gridFrameOn: true,
   fontName: '',
-  fontData: '',
 };
 
+/* Байти власного шрифту — поза settings, бо settings копіюються з DEFAULTS. */
+let customFont = null; // { family, buffer }
+let customFontSeq = 0;
+
 const PRESETS = {
-  paper: { label: 'Тепла паперова', v: { '--card-bg': '#f0e6d2', '--card-border': '#7d5411', '--grid-line': '#a98f62', '--number-color': '#2d2b2b', '--border-width': 2, '--border-radius': 3, '--empty-pattern-alpha': 0.13, '--number-font-weight': 500 } },
-  press: { label: 'Друкарня', v: { '--card-bg': '#f7f4ec', '--card-border': '#201f1d', '--grid-line': '#201f1d', '--number-color': '#201f1d', '--border-width': 3, '--border-radius': 0, '--empty-pattern-alpha': 0.2, '--number-font-weight': 600 } },
-  quiet: { label: 'Тиха', v: { '--card-bg': '#ffffff', '--card-border': '#b68235', '--grid-line': '#d7d3d3', '--number-color': '#444141', '--border-width': 1, '--border-radius': 6, '--empty-pattern-alpha': 0.05, '--number-font-weight': 400 } },
+  paper: { v: { '--card-bg': '#f0e6d2', '--card-border': '#7d5411', '--grid-line': '#a98f62', '--number-color': '#2d2b2b', '--border-width': 2, '--border-radius': 3, '--empty-pattern-alpha': 0.13, '--number-font-weight': 500 } },
+  press: { v: { '--card-bg': '#f7f4ec', '--card-border': '#201f1d', '--grid-line': '#201f1d', '--number-color': '#201f1d', '--border-width': 3, '--border-radius': 0, '--empty-pattern-alpha': 0.2, '--number-font-weight': 600 } },
+  quiet: { v: { '--card-bg': '#ffffff', '--card-border': '#b68235', '--grid-line': '#d7d3d3', '--number-color': '#444141', '--border-width': 1, '--border-radius': 6, '--empty-pattern-alpha': 0.05, '--number-font-weight': 400 } },
 };
 
 const UNITS = {
@@ -202,8 +206,54 @@ function applyGridThickness(root) {
 }
 
 function applyNumberFont(root) {
-  if (settings.fontName) root.style.setProperty('--number-font', `"${settings.fontName}", "Overpass", Arial, sans-serif`);
+  // Внутрішня назва гарнітури (LotoCustomN) — ім'я файлу може містити
+  // лапки/дужки, що ламають CSS, або збігтися з "Overpass".
+  if (settings.fontName && customFont) root.style.setProperty('--number-font', `"${customFont.family}", "Overpass", Arial, sans-serif`);
   else root.style.removeProperty('--number-font');
+}
+
+/* ── масштаб карток під доступну ширину (екран) і під A4 (друк) ──
+   Розмір картки у px повністю визначається налаштуваннями (сітка має
+   фіксовані клітинки), тому рахуємо його напряму, без вимірювань DOM. */
+const PX_PER_MM = 96 / 25.4;
+const PRINT_AREA_W = 190 * PX_PER_MM; // A4 210 мм − поля 2×10 мм
+const PRINT_AREA_H = 277 * PX_PER_MM; // A4 297 мм − поля 2×10 мм
+const PRINT_CARD_GAP = 8 * PX_PER_MM; // margin картки в друці (style.css)
+const PRINT_SET_HEAD = 64; // заголовок набору в друці, із запасом
+const BADGE_RESERVE = 24; // як у style.css (padding під бейдж)
+
+function cardSizePx() {
+  const gridFrame = settings.gridFrameOn ? settings['--grid-thickness'] : 0;
+  const chrome = 2 * (settings['--card-padding'] + settings['--border-width'] + gridFrame);
+  return {
+    w: COLS * settings['--row-height'] + chrome,
+    h: ROWS * settings['--row-height'] + chrome + (settings.badge ? BADGE_RESERVE : 0),
+  };
+}
+
+const floorScale = (s) => Math.min(1, Math.floor(s * 1000) / 1000);
+
+function updateCardScale() {
+  const root = document.documentElement;
+  const { w, h } = cardSizePx();
+  const sheet = document.getElementById('sheet');
+  const cards = sheet && sheet.querySelector('.cards');
+  if (cards) {
+    const n = getComputedStyle(cards).gridTemplateColumns.split(' ').length;
+    const gap = parseFloat(getComputedStyle(cards).columnGap) || 0;
+    const avail = (cards.clientWidth - (n - 1) * gap) / n;
+    root.style.setProperty('--card-zoom', avail > 0 ? floorScale(avail / w) : 1);
+  }
+  // Друк: стільки карток у рядку, скільки задано, і весь набір на одній сторінці.
+  const n = settings['--cards-per-row'];
+  const rows = Math.ceil(CARDS_PER_SET / n);
+  const byW = (PRINT_AREA_W - n * PRINT_CARD_GAP) / (n * w);
+  const byH = (PRINT_AREA_H - PRINT_SET_HEAD - rows * PRINT_CARD_GAP) / (rows * h);
+  const zoom = floorScale(Math.min(byW, byH) * 0.99);
+  root.style.setProperty('--print-zoom', zoom);
+  // Ширина рядка, у яку влазить рівно n карток, — інакше inline-block
+  // заповнив би рядок стількома зменшеними картками, скільки влізе.
+  root.style.setProperty('--print-row-w', `${Math.ceil(n * (w * zoom + PRINT_CARD_GAP)) + 1}px`);
 }
 
 function apply() {
@@ -213,15 +263,17 @@ function apply() {
   applyBadgeState(root);
   applyEmptyStyleState(root);
   applyNumberFont(root);
+  updateCardScale();
 }
 
-async function loadFont(name, dataUrl) {
+async function loadFont(buffer) {
   try {
-    const face = new FontFace(name, `url(${dataUrl})`);
+    const family = `LotoCustom${++customFontSeq}`;
+    const face = new FontFace(family, buffer);
     await face.load();
     document.fonts.add(face);
-    return true;
-  } catch (e) { return false; }
+    return { family, buffer };
+  } catch (e) { return null; }
 }
 
 function syncControls() {
@@ -254,19 +306,24 @@ function downloadJSON() {
   const payload = {
     generated: new Date().toISOString(),
     rules: { rows: ROWS, cols: COLS, numbersPerCard: 15, numbersPerRow: 5, sets: SETS, cardsPerSet: CARDS_PER_SET },
-    sets: currentSets.map((cards, si) => ({ set: si + 1, cards: cards.map((grid, ci) => ({ card: si * 6 + ci + 1, grid })) })),
+    sets: currentSets.map((cards, si) => ({ set: si + 1, cards: cards.map((grid, ci) => ({ card: si * CARDS_PER_SET + ci + 1, grid })) })),
   };
-  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  saveBlob(new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' }), 'loto-cards.json');
+}
+
+function saveBlob(blob, filename) {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
-  a.download = 'loto-cards.json';
+  a.download = filename;
+  document.body.appendChild(a); // Firefox ігнорує click() на від'єднаному посиланні
   a.click();
+  a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
 /* ── SVG-контури для 3D-друку ──────────────────────────────
    Технічне креслення: зовнішня рамка + лінії сітки, числа як
-   контур тексту (fill:none), реальний масштаб у міліметрах.
+   залиті контури гліфів, реальний масштаб у міліметрах.
    Кожна картка — окремий SVG-файл; усі 24 пакуються в один .zip. */
 const SVG_CELL_MM = 20;
 const SVG_PAD_MM = 2;
@@ -501,12 +558,12 @@ function numberTextSvg(value, cx, cy, fontSizeMM, digitCache) {
 const OVERPASS_WEIGHTS = [300, 400, 600, 700];
 
 async function fetchFontArrayBuffer() {
-  if (settings.fontName && settings.fontData) {
-    return fetch(settings.fontData).then((r) => r.arrayBuffer());
-  }
+  if (settings.fontName && customFont) return customFont.buffer;
   const target = settings['--number-font-weight'];
   const weight = OVERPASS_WEIGHTS.reduce((a, b) => (Math.abs(b - target) < Math.abs(a - target) ? b : a));
-  return fetch(`vendor/fonts/overpass-${weight}.otf`).then((r) => r.arrayBuffer());
+  const r = await fetch(`vendor/fonts/overpass-${weight}.otf`);
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  return r.arrayBuffer();
 }
 
 async function buildExportDigitCache() {
@@ -515,7 +572,10 @@ async function buildExportDigitCache() {
     const font = opentype.parse(buffer);
     return buildDigitGlyphCache(font);
   } catch (e) {
-    return null; // резерв: cardToSvg перейде на векторний "індикатор"
+    // резерв: cardToSvg перейде на векторний "індикатор". Найчастіша
+    // причина — WOFF2 (opentype.js його не розпаковує) або file://.
+    console.warn('SVG-експорт: шрифт не розібрано, цифри — спрощені', e);
+    return null;
   }
 }
 
@@ -718,8 +778,21 @@ function buildZip(files) {
   return new Blob([...parts, ...centralParts, new Uint8Array(end.buffer)], { type: 'application/zip' });
 }
 
-async function downloadSVG() {
+async function downloadSVG(e) {
+  const btn = e && e.currentTarget;
+  if (btn) btn.disabled = true; // захист від подвійного натискання, поки вантажиться шрифт
+  try {
+    await exportSvgZip();
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function exportSvgZip() {
   const digitCache = await buildExportDigitCache();
+  if (!digitCache && settings.fontName) {
+    alert('Не вдалося розібрати контури власного шрифту (формат WOFF2 для експорту не підтримується — спробуйте TTF/OTF/WOFF). Цифри в SVG буде намальовано спрощеним векторним шрифтом.');
+  }
 
   const opts = {
     emptyStyle: settings.emptyStyle,
@@ -743,12 +816,7 @@ async function downloadSVG() {
       files.push({ name, content: cardToSvg(card, globalIndex, opts) });
     });
   });
-  const blob = buildZip(files);
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'loto-cards-svg.zip';
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  saveBlob(buildZip(files), 'loto-cards-svg.zip');
 }
 
 /* ── ініціалізація ──────────────────────────────────────── */
@@ -775,21 +843,18 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('font-file').addEventListener('change', (e) => {
     const file = e.target.files && e.target.files[0];
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const name = file.name.replace(/\.[^.]+$/, '');
-      const ok = await loadFont(name, reader.result);
-      if (!ok) { document.getElementById('font-name').textContent = 'Не вдалося прочитати шрифт'; return; }
-      settings.fontName = name;
-      settings.fontData = reader.result;
+    file.arrayBuffer().then(async (buffer) => {
+      const loaded = await loadFont(buffer);
+      if (!loaded) { document.getElementById('font-name').textContent = 'Не вдалося прочитати шрифт'; return; }
+      customFont = loaded;
+      settings.fontName = file.name.replace(/\.[^.]+$/, '');
       apply();
-      document.getElementById('font-name').textContent = name;
-    };
-    reader.readAsDataURL(file);
+      document.getElementById('font-name').textContent = settings.fontName;
+    });
   });
 
   document.getElementById('font-reset').addEventListener('click', () => {
-    settings.fontName = ''; settings.fontData = '';
+    settings.fontName = ''; customFont = null;
     document.getElementById('font-file').value = '';
     apply(); syncControls();
   });
@@ -803,6 +868,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
   document.getElementById('reset-all').addEventListener('click', () => {
     settings = { ...DEFAULTS };
+    customFont = null;
     document.getElementById('font-file').value = '';
     apply(); syncControls();
   });
@@ -811,4 +877,8 @@ document.addEventListener('DOMContentLoaded', async () => {
   document.getElementById('download-json').addEventListener('click', downloadJSON);
   document.getElementById('download-svg').addEventListener('click', downloadSVG);
   document.getElementById('print').addEventListener('click', () => window.print());
+
+  // Ширина аркуша змінюється з вікном (і з появою смуги прокрутки) —
+  // перераховуємо, скільки картки треба зменшити, щоб вони не налазили одна на одну.
+  new ResizeObserver(updateCardScale).observe(document.getElementById('sheet'));
 });
